@@ -9,6 +9,9 @@
 # One-time setup on the machine that runs the benchmark:
 #   claude setup-token            # log in with the subscription account
 #   echo 'CLAUDE_CODE_OAUTH_TOKEN=<token>' >> .env
+# or, with no local claude, log in inside an E2B sandbox and pull the token:
+#   python scripts/e2b_auth.py login && python scripts/e2b_auth.py pull
+#   echo "CLAUDE_CODE_OAUTH_TOKEN_FILE=$HOME/.gamecraft-auth/claude-oauth-token" >> .env
 #
 # Runs each trial in an E2B sandbox by default (needs E2B_API_KEY and
 # `uv pip install 'harbor[e2b]'`); set GAMECRAFT_BENCH_ENV=local to use
@@ -40,8 +43,13 @@ fi
 
 export PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"
 
+# CLAUDE_CODE_OAUTH_TOKEN_FILE: read the token from a file instead (for
+# example the one scripts/e2b_auth.py pull writes).
+if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -n "${CLAUDE_CODE_OAUTH_TOKEN_FILE:-}" ]; then
+    CLAUDE_CODE_OAUTH_TOKEN="$(tr -d '[:space:]' < "$CLAUDE_CODE_OAUTH_TOKEN_FILE")"
+fi
 if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    echo "error: CLAUDE_CODE_OAUTH_TOKEN not set. Run 'claude setup-token' and put the token in .env" >&2
+    echo "error: CLAUDE_CODE_OAUTH_TOKEN not set. Run 'claude setup-token' (or scripts/e2b_auth.py) and put the token in .env" >&2
     exit 1
 fi
 export CLAUDE_CODE_OAUTH_TOKEN

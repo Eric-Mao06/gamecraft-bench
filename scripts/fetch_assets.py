@@ -67,6 +67,10 @@ def fetch_one(pack: dict, dest_root: Path, *, force: bool) -> tuple[str, str]:
     except Exception as exc:  # noqa: BLE001
         if zip_path.exists():
             zip_path.unlink()
+        # Don't leave an empty pack dir behind: it looks like a real pack to
+        # the agent and makes the next run skip the retry.
+        if pack_dir.is_dir() and not any(pack_dir.iterdir()):
+            pack_dir.rmdir()
         return slug, f"failed: {exc!r}"
 
 

@@ -66,8 +66,14 @@ RUN chmod +x /usr/local/bin/gamecraft-godot-watchdog /opt/gamecraft-bench/tools/
     && ln -sfn /opt/gamecraft-bench/tools /tools
 
 # Shared asset pools, baked in so every sandbox starts with them.
+# kenney.nl now serves pack zips only through short-lived signed links and
+# refuses scripted requests, so the hashed URLs in scripts/catalog.json
+# redirect to an HTML page. A failed Kenney fetch must not fail the whole
+# template: the build continues and logs how many packs it got.
 RUN cd /opt/gamecraft-bench \
-    && python3 scripts/fetch_assets.py --dest /workspace/assets/library \
+    && (python3 scripts/fetch_assets.py --dest /workspace/assets/library \
+        || echo "WARNING: some Kenney packs failed to download") \
+    && echo "Kenney packs present: $(find /workspace/assets/library -mindepth 2 -maxdepth 2 -type d | wc -l)" \
     && python3 scripts/fetch_oga_assets.py --license CC0 --dest /workspace/assets/library-oga
 
 WORKDIR /workspace
