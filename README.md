@@ -219,7 +219,7 @@ API-key variables in `.env` (`ANTHROPIC_*`, `OPENAI_API_KEY`) are blanked inside
 Set `GAMECRAFT_BENCH_ENV=local` to use `LocalSubprocessEnvironment` on a Linux host instead of E2B.
 
 The E2B environment (`gamecraft_bench.e2b_env:GameCraftE2BEnvironment`) builds one shared template from `docker/e2b/Dockerfile`, with Godot 4.6.2, the replay toolchain, both asset libraries (see the Kenney note below), `tools/`, and the Claude Code and Codex CLIs. The first run builds it, which takes a while because it downloads the asset libraries. Later runs reuse it until one of its inputs changes.
-kenney.nl now serves pack zips only through signed links and refuses scripted downloads, so `scripts/fetch_assets.py` currently gets no Kenney packs and the template ships with the OpenGameArt library only. The build logs a warning and continues.
+kenney.nl now serves pack zips only through signed links and refuses scripted downloads, so `scripts/fetch_assets.py` falls back to each pack's `mirror_urls` in `scripts/catalog.json`: Wayback Machine snapshots of the same zip (148 packs) or Kenney's own OpenGameArt upload (7 packs). Two packs, `tower-defense` and `yellow-paint-pack`, have no mirror and are missing; the build logs a warning and continues.
 After each trial, `/workspace/game` is downloaded to `<trial>/sandbox/workspace/game`, so the dashboard still works.
 
 Plan usage limits apply. At max effort a full 140-task sweep will likely hit the 5-hour or weekly caps. Keep `-n` (concurrent trials) low, and re-run tasks that fail on a usage-limit error.
