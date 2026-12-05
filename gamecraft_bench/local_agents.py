@@ -20,6 +20,8 @@ Usage::
 
     harbor run --agent-import-path gamecraft_bench.local_agents:LocalClaudeCode
     harbor run --agent-import-path gamecraft_bench.local_agents:LocalCodex
+    harbor run --agent-import-path gamecraft_bench.local_agents:LocalClaudeCodeSubscription
+    harbor run --agent-import-path gamecraft_bench.local_agents:LocalCodexSubscription
     harbor run --agent-import-path gamecraft_bench.local_agents:LocalKimiCli
 """
 
@@ -279,6 +281,62 @@ class LocalClaudeCode(ClaudeCode):
         return basename[: -len(".jsonl")]
 
 
+# Credential variables that make Claude Code bill an API account (or route to
+# a proxy) instead of the logged-in Claude subscription. The host env is
+# inherited by every exec() in LocalSubprocessEnvironment, so these must be
+# blanked explicitly rather than merely left out of the agent env.
+_ANTHROPIC_API_CREDENTIAL_VARS = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+)
+
+
+class LocalClaudeCodeSubscription(LocalClaudeCode):
+    """Claude Code billed to a Claude Pro/Max subscription instead of an API key.
+
+    Auth uses a long-lived OAuth token from ``claude setup-token`` passed as
+    ``CLAUDE_CODE_OAUTH_TOKEN``. Every per-trial ``CLAUDE_CONFIG_DIR`` is a
+    fresh directory, so the interactive login stored in ``~/.claude`` (or the
+    macOS keychain) is never visible to the agent; the token is the supported
+    headless path.
+
+    API-key and proxy variables are blanked so they cannot take precedence
+    over the subscription token, and every model alias (including the
+    subagent model) is pinned to the requested model, matching how the other
+    Claude Code runs in this benchmark are configured.
+    """
+
+    def _build_claude_env(self) -> dict[str, str]:
+        oauth_token = (
+            self._resolved_env_vars.get("CLAUDE_CODE_OAUTH_TOKEN")
+            or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+        ).strip()
+        if not oauth_token:
+            raise ValueError(
+                "CLAUDE_CODE_OAUTH_TOKEN is not set. Run `claude setup-token` "
+                "while logged in to your Claude subscription and put the token "
+                "in .env."
+            )
+
+        env = super()._build_claude_env()
+        for var in _ANTHROPIC_API_CREDENTIAL_VARS:
+            env[var] = ""
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = oauth_token
+
+        model = env.get("ANTHROPIC_MODEL")
+        if model:
+            model = model.split("/")[-1]
+            env["ANTHROPIC_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_OPUS_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_SONNET_MODEL"] = model
+            env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] = model
+            env["CLAUDE_CODE_SUBAGENT_MODEL"] = model
+        return env
+
+
 class LocalCodex(Codex):
     """Codex that trusts a pre-installed ``codex`` CLI on PATH and retries
     the agent invocation on upstream 5xx errors."""
@@ -339,6 +397,47 @@ class LocalCodex(Codex):
             ),
         )
         return bool((result.stdout or "").strip())
+
+
+class LocalCodexSubscription(LocalCodex):
+    """Codex billed to a ChatGPT plan instead of an API key.
+
+    Harbor's Codex agent already knows how to authenticate with a ChatGPT
+    login: with ``CODEX_FORCE_AUTH_JSON=1`` it uploads the host's
+    ``~/.codex/auth.json`` (written by ``codex login``) into the trial's
+    ``CODEX_HOME``. ``CODEX_AUTH_JSON_PATH`` selects a different file.
+
+    This subclass turns that on by default and blanks the API-key variables
+    for every agent exec, because LocalSubprocessEnvironment inherits the host
+    env and a stray ``OPENAI_API_KEY`` (for example the judge's) would
+    otherwise take precedence over the ChatGPT login.
+    """
+
+    _API_KEY_VARS = ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")
+
+    def _get_env(self, key: str) -> str | None:
+        if key == "CODEX_FORCE_AUTH_JSON" and not super()._get_env(
+            "CODEX_AUTH_JSON_PATH"
+        ):
+            return super()._get_env(key) or "1"
+        if key in self._API_KEY_VARS:
+            return None
+        return super()._get_env(key)
+
+    async def exec_as_agent(
+        self,
+        environment: BaseEnvironment,
+        command: str,
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
+        timeout_sec: int | None = None,
+    ):
+        merged = dict(env or {})
+        for var in self._API_KEY_VARS:
+            merged[var] = ""
+        return await super().exec_as_agent(
+            environment, command, env=merged, cwd=cwd, timeout_sec=timeout_sec
+        )
 
 
 class LocalKimiCli(KimiCli):

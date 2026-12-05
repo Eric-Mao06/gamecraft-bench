@@ -184,6 +184,34 @@ They source `.env`, pin the local agent implementation, forward the required API
 ./scripts/run_claude_code_mimo_2_5.sh --ak reasoning_effort=high -p tasks/<task>
 ```
 
+### Subscription runs in E2B (Claude Opus 5.5 max, GPT-6.2 Astra max)
+
+Two wrappers bill the agent to a Claude or ChatGPT plan instead of an API key, and run every trial in an [E2B](https://e2b.dev) sandbox, so the launching machine can be a Mac:
+
+```bash
+# Claude Code + Claude Opus 5.5, --effort max, Claude Pro/Max plan
+./scripts/run_claude_code_opus_5_5_subscription.sh -p tasks/<task>
+
+# Codex CLI + GPT-6.2 Astra, model_reasoning_effort=max, ChatGPT plan
+./scripts/run_codex_gpt_6_2_astra_subscription.sh -p tasks/<task>
+```
+
+One-time setup:
+
+1. `uv pip install 'harbor[e2b]'` and put `E2B_API_KEY` in `.env`.
+2. Claude: run `claude setup-token` while signed in to the plan, then put the token in `.env` as `CLAUDE_CODE_OAUTH_TOKEN`.
+3. Codex: run `codex login` (or `codex login --device-auth` on a headless box) with the ChatGPT account. This writes `~/.codex/auth.json`, which is copied into each sandbox. Set `CODEX_AUTH_JSON_PATH` to use a different file.
+4. Judge keys: the verifier runs inside the sandbox and reads the same `GAMECRAFT_BENCH_JUDGE_*` variables from `.env`.
+
+Both wrappers default to `reasoning_effort=max`. Pass `--ak reasoning_effort=...` to change it, and `CLAUDE_SUBSCRIPTION_MODEL` / `CODEX_SUBSCRIPTION_MODEL` to change the model.
+API-key variables in `.env` (`ANTHROPIC_*`, `OPENAI_API_KEY`) are blanked inside the agent, so a run always bills the plan and never falls back to an API key.
+Set `GAMECRAFT_BENCH_ENV=local` to use `LocalSubprocessEnvironment` on a Linux host instead of E2B.
+
+The E2B environment (`gamecraft_bench.e2b_env:GameCraftE2BEnvironment`) builds one shared template from `docker/e2b/Dockerfile`, with Godot 4.6.2, the replay toolchain, both asset libraries, `tools/`, and the Claude Code and Codex CLIs. The first run builds it, which takes a while because it downloads the asset libraries. Later runs reuse it until one of its inputs changes.
+After each trial, `/workspace/game` is downloaded to `<trial>/sandbox/workspace/game`, so the dashboard still works.
+
+Plan usage limits apply. At max effort a full 140-task sweep will likely hit the 5-hour or weekly caps. Keep `-n` (concurrent trials) low, and re-run tasks that fail on a usage-limit error.
+
 Claude Code / Codex-based wrappers require `--ak reasoning_effort=<low|medium|high>`.
 The Kimi wrapper passes `--ak thinking=true` by default.
 
