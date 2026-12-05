@@ -19,6 +19,8 @@ import json
 import os
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -28,6 +30,7 @@ CATALOG_PATH = REPO_ROOT / "scripts" / "catalog.json"
 DEFAULT_DEST = REPO_ROOT / "assets" / "library"
 USER_AGENT = "gamecraft-bench-fetch/0.1"
 TIMEOUT = 60
+RETRIES = 4
 
 
 def default_dest() -> Path:
@@ -39,9 +42,43 @@ def download(url: str, dest: Path) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp, open(tmp, "wb") as out:
-        shutil.copyfileobj(resp, out, length=1 << 20)
+    for attempt in range(RETRIES):
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp, open(tmp, "wb") as out:
+                shutil.copyfileobj(resp, out, length=1 << 20)
+            break
+        except urllib.error.HTTPError as exc:
+            # web.archive.org rate-limits bursts with 429 / 503.
+            if exc.code not in (429, 502, 503, 504) or attempt == RETRIES - 1:
+                raise
+            time.sleep(15 * (attempt + 1))
+        except (urllib.error.URLError, ConnectionError, TimeoutError):
+            if attempt == RETRIES - 1:
+                raise
+            time.sleep(15 * (attempt + 1))
     tmp.rename(dest)
+
+
+def download_zip(pack: dict, dest: Path) -> str:
+    """Download the pack zip, trying ``zip_url`` then each ``mirror_urls``.
+
+    kenney.nl now serves zips only through short-lived signed links, so the
+    catalog's ``zip_url`` usually redirects to an HTML page. ``mirror_urls``
+    holds Wayback Machine snapshots of the same file and, for a few packs,
+    Kenney's own uploads on OpenGameArt. Returns the URL that worked.
+    """
+    errors = []
+    for url in [pack["zip_url"], *pack.get("mirror_urls", [])]:
+        try:
+            download(url, dest)
+            if zipfile.is_zipfile(dest):
+                return url
+            errors.append(f"{url}: not a zip")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{url}: {exc!r}")
+        if dest.exists():
+            dest.unlink()
+    raise RuntimeError("; ".join(errors))
 
 
 def fetch_one(pack: dict, dest_root: Path, *, force: bool) -> tuple[str, str]:
@@ -54,19 +91,26 @@ def fetch_one(pack: dict, dest_root: Path, *, force: bool) -> tuple[str, str]:
 
     zip_url = pack["zip_url"]
     zip_path = dest_root / cat / f"{slug}.zip"
+    source = "cached zip"
     try:
-        if not zip_path.exists():
-            download(zip_url, zip_path)
+        if not zip_path.exists() or not zipfile.is_zipfile(zip_path):
+            source = download_zip(pack, zip_path)
         if pack_dir.exists():
             shutil.rmtree(pack_dir)
         pack_dir.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(pack_dir)
         zip_path.unlink()
+        if source != zip_url and source != "cached zip":
+            return slug, f"downloaded from mirror {source.split('/')[2]}"
         return slug, "downloaded"
     except Exception as exc:  # noqa: BLE001
         if zip_path.exists():
             zip_path.unlink()
+        # Don't leave an empty pack dir behind: it looks like a real pack to
+        # the agent and makes the next run skip the retry.
+        if pack_dir.is_dir() and not any(pack_dir.iterdir()):
+            pack_dir.rmdir()
         return slug, f"failed: {exc!r}"
 
 
@@ -107,7 +151,7 @@ def main() -> int:
         futs = [pool.submit(fetch_one, p, args.dest, force=args.force) for p in catalog]
         for done, fut in enumerate(concurrent.futures.as_completed(futs), 1):
             slug, status = fut.result()
-            kind = "failed" if status.startswith("failed") else status
+            kind = status.split()[0].rstrip(":")
             statuses[kind] += 1
             marker = "✓" if kind != "failed" else "✗"
             print(f"  [{done:3d}/{len(catalog)}] {marker} {slug} ({status})",

@@ -10,6 +10,9 @@
 #   codex login --device-auth     # sign in with the ChatGPT account
 #                                 # (writes ~/.codex/auth.json)
 # Or copy an existing ~/.codex/auth.json there and point CODEX_AUTH_JSON_PATH at it.
+# Or log in inside an E2B sandbox and pull the file:
+#   python scripts/e2b_auth.py login && python scripts/e2b_auth.py pull
+#   echo "CODEX_AUTH_JSON_PATH=$HOME/.gamecraft-auth/codex-auth.json" >> .env
 #
 # Runs each trial in an E2B sandbox by default (needs E2B_API_KEY and
 # `uv pip install 'harbor[e2b]'`); set GAMECRAFT_BENCH_ENV=local to use

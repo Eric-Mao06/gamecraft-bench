@@ -29,6 +29,9 @@ from .base import JudgeError, JudgeRequest, JudgeResponse, MultimodalJudge
 
 _MAX_FRAMES = 40
 _MAX_TOKENS = 2048
+_MAX_COMPLETION_TOKENS = int(
+    os.environ.get("GAMECRAFT_BENCH_JUDGE_MAX_COMPLETION_TOKENS", "16384")
+)
 
 
 def _parse_sse_to_text(raw: str) -> str:
@@ -128,17 +131,29 @@ class OpenAIJudge(MultimodalJudge):
             "text": _common.build_user_prompt(request.requirements),
         })
 
+        messages = [
+            {"role": "system", "content": _common.SYSTEM_INSTRUCTION},
+            {"role": "user", "content": content},
+        ]
         try:
             resp = client.chat.completions.create(
-                model=self.model,
-                max_tokens=_MAX_TOKENS,
-                messages=[
-                    {"role": "system", "content": _common.SYSTEM_INSTRUCTION},
-                    {"role": "user", "content": content},
-                ],
+                model=self.model, max_tokens=_MAX_TOKENS, messages=messages,
             )
         except Exception as e:
-            raise JudgeError(f"OpenAI API call failed: {e}") from e
+            # api.openai.com rejects max_tokens for reasoning models (gpt-5.x)
+            # and wants max_completion_tokens, which also counts reasoning
+            # tokens, hence the larger budget. Proxies that accept max_tokens
+            # keep the original request.
+            if "max_completion_tokens" not in str(e):
+                raise JudgeError(f"OpenAI API call failed: {e}") from e
+            try:
+                resp = client.chat.completions.create(
+                    model=self.model,
+                    max_completion_tokens=_MAX_COMPLETION_TOKENS,
+                    messages=messages,
+                )
+            except Exception as e2:
+                raise JudgeError(f"OpenAI API call failed: {e2}") from e2
 
         # Some proxies (e.g. tokenrun.org) force-stream even when stream=False,
         # returning a raw SSE string or a non-SDK object instead of ChatCompletion.
