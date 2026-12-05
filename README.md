@@ -203,11 +203,23 @@ One-time setup:
 3. Codex: run `codex login` (or `codex login --device-auth` on a headless box) with the ChatGPT account. This writes `~/.codex/auth.json`, which is copied into each sandbox. Set `CODEX_AUTH_JSON_PATH` to use a different file.
 4. Judge keys: the verifier runs inside the sandbox and reads the same `GAMECRAFT_BENCH_JUDGE_*` variables from `.env`.
 
+No local `claude` or `codex`? `python scripts/e2b_auth.py login` runs both logins in a small E2B sandbox (you approve them in a browser and paste the Claude code back), then pauses it. `python scripts/e2b_auth.py pull` copies the token and `auth.json` to `~/.gamecraft-auth/`; point `CLAUDE_CODE_OAUTH_TOKEN_FILE` and `CODEX_AUTH_JSON_PATH` at them.
+
+Harbor's driver process must stay up for the whole job. If the launching machine may sleep or be reclaimed, start the job from an E2B runner sandbox instead:
+
+```bash
+python scripts/e2b_runner.py start -- scripts/run_codex_gpt_6_2_astra_subscription.sh -p tasks/<task>
+python scripts/e2b_runner.py status            # progress, result.json
+python scripts/e2b_runner.py fetch             # jobs -> ../gamecraft-bench-jobs
+python scripts/e2b_runner.py extend            # runner lives 24 h; extend for longer sweeps
+```
+
 Both wrappers default to `reasoning_effort=max`. Pass `--ak reasoning_effort=...` to change it, and `CLAUDE_SUBSCRIPTION_MODEL` / `CODEX_SUBSCRIPTION_MODEL` to change the model.
 API-key variables in `.env` (`ANTHROPIC_*`, `OPENAI_API_KEY`) are blanked inside the agent, so a run always bills the plan and never falls back to an API key.
 Set `GAMECRAFT_BENCH_ENV=local` to use `LocalSubprocessEnvironment` on a Linux host instead of E2B.
 
-The E2B environment (`gamecraft_bench.e2b_env:GameCraftE2BEnvironment`) builds one shared template from `docker/e2b/Dockerfile`, with Godot 4.6.2, the replay toolchain, both asset libraries, `tools/`, and the Claude Code and Codex CLIs. The first run builds it, which takes a while because it downloads the asset libraries. Later runs reuse it until one of its inputs changes.
+The E2B environment (`gamecraft_bench.e2b_env:GameCraftE2BEnvironment`) builds one shared template from `docker/e2b/Dockerfile`, with Godot 4.6.2, the replay toolchain, both asset libraries (see the Kenney note below), `tools/`, and the Claude Code and Codex CLIs. The first run builds it, which takes a while because it downloads the asset libraries. Later runs reuse it until one of its inputs changes.
+kenney.nl now serves pack zips only through signed links and refuses scripted downloads, so `scripts/fetch_assets.py` currently gets no Kenney packs and the template ships with the OpenGameArt library only. The build logs a warning and continues.
 After each trial, `/workspace/game` is downloaded to `<trial>/sandbox/workspace/game`, so the dashboard still works.
 
 Plan usage limits apply. At max effort a full 140-task sweep will likely hit the 5-hour or weekly caps. Keep `-n` (concurrent trials) low, and re-run tasks that fail on a usage-limit error.
